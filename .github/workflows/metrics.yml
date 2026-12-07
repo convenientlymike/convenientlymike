@@ -59,10 +59,7 @@ jobs:
           repositories_forks: false
 
           # Languages — granular aggregate breakdown (% + byte sizes; no repo names)
-          # indepth: per-commit attribution de-vendors the byte counts (so TypeScript
-          # stops drowning out Rust/Python/Swift) AND yields the real total bytes/files.
-          # Safe here: phantom is not on GitHub, so the token can't clone it; output is
-          # name-free. limit:0 + threshold:0 = show EVERY language.
+          # Output is name-free. limit:0 + threshold:0 = show EVERY language.
           plugin_languages: yes
           # Lifetime repo-byte mode (NOT indepth): shows EVERY language across all
           # repos with real file sizes — the full polyglot breadth (Rust/Swift/Go/C/
@@ -127,6 +124,23 @@ jobs:
           if [ ! -f "$SVG" ]; then
             echo "ERROR: no assets/metrics.svg after metrics commit"; ls -la assets/ || true; exit 1
           fi
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # KEEP-LAST-GOOD. lowlighter's fetch of the account's own repositories appears to come back empty
+          # intermittently (about 4 in 10 renders since mid-August 2026). The languages list then renders EMPTY while
+          # its header still counts other repos' languages. Never publish that render: drop its SVG source and keep the
+          # previous PNG. If no good render has landed for 7 days, fail the run so a permanent break shows up red.
+          if ! grep -q 'field language' "$SVG"; then
+            git fetch -q --shallow-since="10 days ago" origin main || true
+            LAST_GOOD=$(git log -1 --format=%ct --grep='render hi-res metrics png' origin/main)
+            AGE_DAYS=$(( ( $(date +%s) - ${LAST_GOOD:-0} ) / 86400 ))
+            echo "::warning::degraded metrics render (empty languages list) - keeping the previous metrics.png (last good render ${AGE_DAYS} day(s) ago)"
+            git rm -q assets/metrics.svg
+            git commit -q -m "chore: skip degraded metrics render (empty languages list); keep last good png"
+            git push
+            if [ "$AGE_DAYS" -gt 7 ]; then echo "::error::no good metrics render for ${AGE_DAYS} days - the card is stale"; exit 1; fi
+            exit 0
+          fi
           CHROME="$(command -v google-chrome-stable || command -v google-chrome || command -v chromium-browser || command -v chromium)"
           echo "using: $CHROME"; "$CHROME" --version
           W=$(grep -oE '<svg[^>]*>' "$SVG" | head -1 | grep -oE 'width="[0-9]+"' | head -1 | grep -oE '[0-9]+')
@@ -140,8 +154,6 @@ jobs:
           python3 -c "import struct,sys; d=open('assets/metrics.png','rb').read(26); w,h=struct.unpack('>II',d[16:24]); assert d[25]==6, f'PNG color type {d[25]} != 6 (RGBA); transparency lost'; print(f'png {w}x{h} RGBA ok')"
           ls -la assets/metrics.png
           # swap: drop the SVG source, keep only the hi-res PNG (README embeds the PNG)
-          git config user.name  "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git rm -q assets/metrics.svg
           git add assets/metrics.png
           git commit -m "chore: render hi-res metrics png"
